@@ -2,6 +2,7 @@ const { app, functions, logger } = require("../../../setup");
 const ItemService = require("../../Services/Items");
 const ContainerService = require("../../Services/Containers");
 const LotService = require("../../Services/Lots");
+const AreaService = require("../../Services/Areas");
 
 // A hosted Model Context Protocol (MCP) endpoint.
 //
@@ -87,6 +88,22 @@ const containersList = async () =>
 
 const toDate = (d) => (d ? `${d}T00:00:00+00:00` : null);
 
+const newNumericId = () => String(Math.floor(1e9 + Math.random() * 9e9));
+
+// Exact name or id only — used for destructive actions so a fuzzy match can
+// never delete or merge the wrong record.
+const exactBy = (list, name) =>
+  list.find((x) => norm(x.name) === norm(name) || String(x.id) === String(name)) || null;
+
+const areasList = async () => (await AreaService.getAllAreas()).areas || [];
+
+// Resolves an area name to its id. Empty/"none" means no area (null).
+const areaIdFor = async (name) => {
+  if (!name || norm(name) === "none") return { id: null };
+  const area = findByName(await areasList(), name);
+  return area ? { id: area.id } : { error: `No area matching "${name}".` };
+};
+
 // ---- tools ------------------------------------------------------------------
 const TOOLS = [
   {
@@ -165,6 +182,7 @@ const TOOLS = [
         tags: it.tags || [],
         quantity: it.quantity || 0,
         batches: (it.lots || []).map((l) => ({
+          lotId: l.id,
           container: l.containerId ?
             nameById.get(l.containerId) || l.containerId :
             "Unassigned",
@@ -530,6 +548,303 @@ const TOOLS = [
       return `Created "${item}" and added it to the shopping list.`;
     },
   },
+  {
+    name: "update_item",
+    description:
+      "Rename an item and/or change its price. Matches by name or id. Pass only the fields to change.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        item: { type: "string", description: "Item name or id" },
+        name: { type: "string", description: "New name" },
+        price: { type: "string", description: "New price" },
+      },
+      required: ["item"],
+    },
+    handler: async ({ item, name, price }) => {
+      const it = findByName(await enrichedItems(), item);
+      if (!it) return `No item found matching "${item}".`;
+      if (name === undefined && price === undefined) {
+        return "Nothing to change — give a name and/or a price.";
+      }
+      const updated = await ItemService.updateItem(
+        it.id,
+        name ?? it.name,
+        price !== undefined ? String(price) : it.price,
+        it.image ?? null,
+        !!it.shoppingList,
+      );
+      return updated ? `Updated "${it.name}".` : `Couldn't update "${it.name}".`;
+    },
+  },
+  {
+    name: "delete_item",
+    description:
+      "PERMANENTLY delete an item and all of its stock. Irreversible — confirm with " +
+      "the user first. Requires the exact item name or id (use resolve_item to find it).",
+    inputSchema: {
+      type: "object",
+      properties: { item: { type: "string", description: "Exact item name or id" } },
+      required: ["item"],
+    },
+    handler: async ({ item }) => {
+      const it = exactBy(await enrichedItems(), item);
+      if (!it) return `No exact match for "${item}". Use resolve_item and pass the exact name or id.`;
+      const deleted = await ItemService.deleteItem(it.id);
+      return deleted ? `Deleted "${it.name}" and its stock.` : `Couldn't delete "${it.name}".`;
+    },
+  },
+  {
+    name: "remove_from_shopping_list",
+    description:
+      "Take an item off the shopping list without deleting it from inventory.",
+    inputSchema: {
+      type: "object",
+      properties: { item: { type: "string", description: "Item name or id" } },
+      required: ["item"],
+    },
+    handler: async ({ item }) => {
+      const it = findByName(await enrichedItems(), item);
+      if (!it) return `No item found matching "${item}".`;
+      await ItemService.setShoppingList(it.id, false);
+      return `Removed "${it.name}" from the shopping list.`;
+    },
+  },
+  {
+    name: "update_stock",
+    description:
+      "Edit one stock batch: set its quantity (0 removes it), move it to another " +
+      "container (or 'none'), or change its expiry (YYYY-MM-DD; empty clears it). " +
+      "Get lotId from get_item_stock.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        lotId: { type: "string", description: "Batch id from get_item_stock" },
+        quantity: { type: "number", description: "New whole-unit quantity (0 removes the batch)" },
+        container: { type: "string", description: "Container name or id, or 'none'" },
+        expirationDate: { type: "string", description: "YYYY-MM-DD, or empty to clear" },
+      },
+      required: ["lotId"],
+    },
+    handler: async ({ lotId, quantity, container, expirationDate }) => {
+      const fields = {};
+      if (quantity !== undefined) fields.quantity = Math.floor(Number(quantity));
+      if (container !== undefined) {
+        if (!norm(container) || norm(container) === "none") {
+          fields.containerId = null;
+        } else {
+          const c = findByName(await containersList(), container);
+          if (!c) return `No container found matching "${container}".`;
+          fields.containerId = c.id;
+        }
+      }
+      if (expirationDate !== undefined) {
+        fields.expirationDate = expirationDate ? toDate(expirationDate) : null;
+      }
+      if (Object.keys(fields).length === 0) return "Nothing to change.";
+      const result = await LotService.updateLot(lotId, fields);
+      return result.deleted ? "Batch quantity is 0, so the batch was removed." : "Batch updated.";
+    },
+  },
+  {
+    name: "delete_stock",
+    description:
+      "Remove one stock batch entirely (e.g. it was thrown out). Get lotId from " +
+      "get_item_stock. To clear every batch of an item use finish_item.",
+    inputSchema: {
+      type: "object",
+      properties: { lotId: { type: "string", description: "Batch id from get_item_stock" } },
+      required: ["lotId"],
+    },
+    handler: async ({ lotId }) => {
+      await LotService.deleteLot(lotId);
+      return "Batch removed.";
+    },
+  },
+  {
+    name: "add_barcode",
+    description:
+      "Attach an extra barcode to an item so scanning that package finds it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        item: { type: "string", description: "Item name or id" },
+        barcode: { type: "string", description: "Barcode digits" },
+      },
+      required: ["item", "barcode"],
+    },
+    handler: async ({ item, barcode }) => {
+      const it = findByName(await enrichedItems(), item);
+      if (!it) return `No item found matching "${item}".`;
+      const added = await ItemService.addBarcodeToItem(it.id, barcode);
+      return added ?
+        `Added barcode ${barcode} to "${it.name}".` :
+        `Barcode ${barcode} wasn't added (too short, or it's already the item's own id).`;
+    },
+  },
+  {
+    name: "remove_barcode",
+    description: "Remove an extra barcode from an item (not its primary id).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        item: { type: "string", description: "Item name or id" },
+        barcode: { type: "string", description: "Barcode digits to remove" },
+      },
+      required: ["item", "barcode"],
+    },
+    handler: async ({ item, barcode }) => {
+      const it = findByName(await enrichedItems(), item);
+      if (!it) return `No item found matching "${item}".`;
+      await ItemService.removeBarcodeFromItem(it.id, barcode);
+      return `Removed barcode ${barcode} from "${it.name}".`;
+    },
+  },
+  {
+    name: "merge_items",
+    description:
+      "Merge one item INTO another: all its stock, barcodes and tags move to the " +
+      "target, then the source item is deleted. Irreversible — confirm first. Both " +
+      "must be exact names or ids.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        source: { type: "string", description: "Exact name or id of the item to fold away" },
+        target: { type: "string", description: "Exact name or id of the item to keep" },
+      },
+      required: ["source", "target"],
+    },
+    handler: async ({ source, target }) => {
+      const list = await enrichedItems();
+      const from = exactBy(list, source);
+      if (!from) return `No exact match for source "${source}".`;
+      const into = exactBy(list, target);
+      if (!into) return `No exact match for target "${target}".`;
+      if (from.id === into.id) return "Source and target are the same item.";
+      const res = await ItemService.mergeItems(from.id, into.id);
+      return `Merged "${from.name}" into "${into.name}" (${res.movedLots} stock batch(es) moved).`;
+    },
+  },
+  {
+    name: "create_container",
+    description: "Create a storage container (box, shelf, fridge…), optionally in an area.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Container name" },
+        area: { type: "string", description: "Optional area name" },
+      },
+      required: ["name"],
+    },
+    handler: async ({ name, area }, ctx) => {
+      const a = await areaIdFor(area);
+      if (a.error) return a.error;
+      const created = await ContainerService.createContainer(
+        name, null, ctx.uuid, newNumericId(), a.id,
+      );
+      return `Created container "${name}" (id ${created.containerId}).`;
+    },
+  },
+  {
+    name: "update_container",
+    description:
+      "Rename a container and/or move it to an area (area 'none' clears it). " +
+      "Matches by name or id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        container: { type: "string", description: "Container name or id" },
+        name: { type: "string", description: "New name" },
+        area: { type: "string", description: "Area name, or 'none'" },
+      },
+      required: ["container"],
+    },
+    handler: async ({ container, name, area }, ctx) => {
+      const c = findByName(await containersList(), container);
+      if (!c) return `No container found matching "${container}".`;
+      let areaId = c.areaId ?? null;
+      if (area !== undefined) {
+        const a = await areaIdFor(area);
+        if (a.error) return a.error;
+        areaId = a.id;
+      }
+      const ok = await ContainerService.updateContainer(
+        c.id, name ?? c.name, c.image ?? null, c.userId ?? ctx.uuid, areaId,
+      );
+      return ok ? `Updated container "${c.name}".` : `Couldn't update "${c.name}".`;
+    },
+  },
+  {
+    name: "delete_container",
+    description:
+      "PERMANENTLY delete a container and all stock batches stored in it. The items " +
+      "themselves are kept. Irreversible — confirm first. Exact name or id.",
+    inputSchema: {
+      type: "object",
+      properties: { container: { type: "string", description: "Exact container name or id" } },
+      required: ["container"],
+    },
+    handler: async ({ container }) => {
+      const c = exactBy(await containersList(), container);
+      if (!c) return `No exact match for container "${container}".`;
+      const deleted = await ContainerService.deleteContainer(c.id);
+      return deleted ? `Deleted container "${c.name}".` : `Couldn't delete "${c.name}".`;
+    },
+  },
+  {
+    name: "list_areas",
+    description: "List storage areas (e.g. Kitchen, Storage Room) with their ids.",
+    inputSchema: { type: "object", properties: {} },
+    handler: async () => (await areasList()).map((a) => ({ id: a.id, name: a.name })),
+  },
+  {
+    name: "create_area",
+    description: "Create a storage area (e.g. Kitchen, Garage).",
+    inputSchema: {
+      type: "object",
+      properties: { name: { type: "string", description: "Area name" } },
+      required: ["name"],
+    },
+    handler: async ({ name }) => {
+      await AreaService.createArea(name);
+      return `Created area "${name}".`;
+    },
+  },
+  {
+    name: "rename_area",
+    description: "Rename a storage area. Matches by name or id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        area: { type: "string", description: "Area name or id" },
+        name: { type: "string", description: "New name" },
+      },
+      required: ["area", "name"],
+    },
+    handler: async ({ area, name }) => {
+      const a = findByName(await areasList(), area);
+      if (!a) return `No area matching "${area}".`;
+      const ok = await AreaService.updateArea(a.id, name);
+      return ok ? `Renamed area to "${name}".` : `Couldn't rename "${a.name}".`;
+    },
+  },
+  {
+    name: "delete_area",
+    description:
+      "Delete a storage area. Its containers are kept and become unassigned. " +
+      "Exact name or id.",
+    inputSchema: {
+      type: "object",
+      properties: { area: { type: "string", description: "Exact area name or id" } },
+      required: ["area"],
+    },
+    handler: async ({ area }) => {
+      const a = exactBy(await areasList(), area);
+      if (!a) return `No exact match for area "${area}".`;
+      await AreaService.deleteArea(a.id);
+      return `Deleted area "${a.name}". Its containers are now unassigned.`;
+    },
+  },
 ];
 
 const handlers = Object.fromEntries(TOOLS.map((t) => [t.name, t.handler]));
@@ -541,7 +856,7 @@ const toolList = TOOLS.map(({ name, description, inputSchema }) => ({
 
 // ---- JSON-RPC dispatch ------------------------------------------------------
 // Returns a JSON-RPC response object, or null for notifications (no reply).
-const handleRpc = async (msg) => {
+const handleRpc = async (msg, ctx) => {
   const { id, method, params } = msg || {};
   const isNotification = id === undefined || id === null;
   const ok = (result) => ({ jsonrpc: "2.0", id, result });
@@ -568,7 +883,7 @@ const handleRpc = async (msg) => {
           });
         }
         try {
-          const out = await handler((params && params.arguments) || {});
+          const out = await handler((params && params.arguments) || {}, ctx);
           const textOut = typeof out === "string" ? out : JSON.stringify(out, null, 2);
           return ok({ content: [{ type: "text", text: textOut }] });
         } catch (error) {
@@ -604,17 +919,18 @@ app.post("/api/mcp", async (req, res) => {
     });
   }
 
+  const ctx = { uuid: req.headers["uuid"] || "mcp-client" };
   try {
     const body = req.body;
     if (Array.isArray(body)) {
       const out = [];
       for (const m of body) {
-        const r = await handleRpc(m);
+        const r = await handleRpc(m, ctx);
         if (r) out.push(r);
       }
       return out.length ? res.json(out) : res.status(202).end();
     }
-    const r = await handleRpc(body);
+    const r = await handleRpc(body, ctx);
     return r ? res.json(r) : res.status(202).end();
   } catch (error) {
     logger.error("MCP request failed", error);

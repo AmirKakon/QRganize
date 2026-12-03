@@ -13,10 +13,16 @@ import {
   Alert,
   Typography,
   TextField,
+  IconButton,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
 } from "@mui/material";
 import RemoveShoppingCartIcon from "@mui/icons-material/RemoveShoppingCart";
 import AddShoppingCartIcon from "@mui/icons-material/AddShoppingCart";
-import { setItemShoppingList, createItem } from "../../utilities/api";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import { setItemShoppingList, createItem, deleteItem } from "../../utilities/api";
 
 const money = (n) => `$${n.toFixed(2)}`;
 
@@ -66,6 +72,26 @@ const ShoppingList = ({ items, onListChanged }) => {
     );
 
   // Persist: take the checked ("bought") items off the shopping list.
+  const [removeTarget, setRemoveTarget] = useState(null);
+
+  // Hide the row straight away, run the change, then refetch so the list
+  // reflects the server (and un-hide if it failed).
+  const dropFromView = async (item, action, message) => {
+    setRemoveTarget(null);
+    setHiddenIds((prev) => [...prev, item.id]);
+    setCheckedIds((prev) => prev.filter((x) => x !== item.id));
+    try {
+      await action();
+      setSnackbar({ open: true, message, severity: "success" });
+      await onListChanged?.();
+    } catch (error) {
+      console.error("Shopping list action failed:", error);
+      setSnackbar({ open: true, message: "Couldn't update the list. Please try again.", severity: "error" });
+    } finally {
+      setHiddenIds((prev) => prev.filter((x) => x !== item.id));
+    }
+  };
+
   const handleRemovePurchased = async () => {
     const ids = [...checkedIds];
     setRemoving(true);
@@ -194,11 +220,20 @@ const ShoppingList = ({ items, onListChanged }) => {
               key={item.id}
               disablePadding
               secondaryAction={
-                <Typography
-                  sx={{ color: checked ? "text.disabled" : "text.primary" }}
-                >
-                  {money(lineTotalOf(item))}
-                </Typography>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                  <Typography
+                    sx={{ color: checked ? "text.disabled" : "text.primary" }}
+                  >
+                    {money(lineTotalOf(item))}
+                  </Typography>
+                  <IconButton
+                    size="small"
+                    aria-label={`Remove ${item.name}`}
+                    onClick={() => setRemoveTarget(item)}
+                  >
+                    <DeleteOutlineIcon fontSize="small" />
+                  </IconButton>
+                </Box>
               }
             >
               <ListItemButton onClick={() => toggle(item.id)} dense>
@@ -220,6 +255,51 @@ const ShoppingList = ({ items, onListChanged }) => {
       </List>
       </>
       )}
+
+      <Dialog
+        open={Boolean(removeTarget)}
+        onClose={() => setRemoveTarget(null)}
+        fullWidth
+        maxWidth="xs"
+      >
+        <DialogTitle>{removeTarget?.name}</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" sx={{ color: "text.secondary" }}>
+            Take it off the shopping list and keep it in your inventory, or delete
+            the item entirely (this also removes its stock).
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ flexWrap: "wrap", gap: 1, px: 3, pb: 2 }}>
+          <Button onClick={() => setRemoveTarget(null)} color="inherit">
+            Cancel
+          </Button>
+          <Button
+            variant="outlined"
+            onClick={() =>
+              dropFromView(
+                removeTarget,
+                () => setItemShoppingList(removeTarget.id, false),
+                `Removed "${removeTarget.name}" from the list.`
+              )
+            }
+          >
+            Remove from list
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            onClick={() =>
+              dropFromView(
+                removeTarget,
+                () => deleteItem(removeTarget.id),
+                `Deleted "${removeTarget.name}".`
+              )
+            }
+          >
+            Delete item
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Snackbar
         open={snackbar.open}

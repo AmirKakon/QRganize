@@ -100,6 +100,17 @@ See `README.md` for client registration details.
 | `tag_item` | `item` (req), `add?` (string[]), `remove?` (string[]) | Add/remove tags on an item. Reuse existing tags from `list_tags`. |
 | `add_item_names` | `item` (req), `names` (string[], req) | Teach an existing item extra names (e.g. the Hebrew text a receipt prints, or the user's nickname for it). Search, resolve and the receipt scanner match them afterwards. |
 | `set_item_image` | `item` (req), `image` (req) | Set/replace an existing item's photo. |
+| `update_item` | `item` (req), `name?`, `price?` | Rename an item and/or change its price. |
+| `delete_item` | `item` (req, **exact** name or id) | **Permanently** delete an item and its stock. Confirm first. |
+| `remove_from_shopping_list` | `item` (req) | Take an item off the list, keep it in inventory. |
+| `update_stock` | `lotId` (req), `quantity?`, `container?`, `expirationDate?` | Edit one batch: set quantity (0 removes), move container (`none` = unassigned), change or clear expiry. Get `lotId` from `get_item_stock`. |
+| `delete_stock` | `lotId` (req) | Remove one batch entirely (e.g. thrown out). |
+| `add_barcode` / `remove_barcode` | `item` (req), `barcode` (req) | Manage extra barcodes on an item. |
+| `merge_items` | `source` (req), `target` (req, **exact** names or ids) | Fold `source` into `target` (stock, barcodes, tags move); `source` is deleted. Confirm first. |
+| `create_container` | `name` (req), `area?` | Create a container, optionally in an area. |
+| `update_container` | `container` (req), `name?`, `area?` | Rename and/or move a container (`area: none` clears it). |
+| `delete_container` | `container` (req, **exact**) | **Permanently** delete a container and the batches in it. Items are kept. Confirm first. |
+| `list_areas` / `create_area` / `rename_area` / `delete_area` | `name` / `area` (req) | Manage storage areas. Deleting an area unassigns its containers. |
 | `add_item_to_container` | `item` (req), `container` (req), `quantity?` (default 1), `expirationDate?` | Add stock of an **existing** item into a container as a batch. |
 | `add_to_shopping_list` | `item` (req), `price?` | Flag an existing item to buy, or create+flag a new one. |
 
