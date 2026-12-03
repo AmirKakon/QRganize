@@ -27,6 +27,7 @@ import {
   DialogActions,
 } from "@mui/material";
 import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
+import CameraAltIcon from "@mui/icons-material/CameraAlt";
 import LinkIcon from "@mui/icons-material/Link";
 import { DatePicker } from "@mui/x-date-pickers/DatePicker";
 import dayjs from "dayjs";
@@ -298,19 +299,33 @@ const ScanReceiptPage = () => {
       <h2 style={{ textAlign: "center" }}>Scan Receipt</h2>
 
       <Paper elevation={2} sx={{ maxWidth: 700, mx: "auto", p: 2 }}>
-        <Box sx={{ display: "flex", justifyContent: "center", mb: 2 }}>
+        <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1, mb: 2 }}>
           <Button
             variant="contained"
             component="label"
-            startIcon={<ReceiptLongIcon />}
+            startIcon={<CameraAltIcon />}
             disabled={parsing}
           >
-            {parsing ? "Scanning…" : "Take / Upload Receipt Photo"}
+            {parsing ? "Scanning…" : "Take photo"}
             <input
               hidden
               type="file"
               accept="image/*"
               capture="environment"
+              onChange={handleImage}
+            />
+          </Button>
+          <Button
+            variant="outlined"
+            component="label"
+            startIcon={<ReceiptLongIcon />}
+            disabled={parsing}
+          >
+            Choose photo or file
+            <input
+              hidden
+              type="file"
+              accept="image/*"
               onChange={handleImage}
             />
           </Button>
