@@ -56,6 +56,19 @@ const money = (n) => `$${(Number(n) || 0).toFixed(2)}`;
 const toDateString = (d) =>
   d ? dayjs(d).format("YYYY-MM-DD").concat("T00:00:00+00:00") : null;
 
+const MAX_PDF_BYTES = 5 * 1024 * 1024;
+
+const isPdf = (file) => file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+
+// Read a file as-is (used for PDFs, which are sent to Gemini unchanged).
+const readAsDataUrl = (file) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = reject;
+    reader.onload = () => resolve(reader.result);
+    reader.readAsDataURL(file);
+  });
+
 // Resize an uploaded image to a max dimension and return a base64 data URL.
 const resizeImage = (file) =>
   new Promise((resolve, reject) => {
@@ -112,11 +125,20 @@ const ScanReceiptPage = () => {
   const handleImage = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    const pdf = isPdf(file);
+    if (!pdf && !file.type.startsWith("image/")) {
+      notify("Please choose a photo or a PDF.", "warning");
+      return;
+    }
+    if (pdf && file.size > MAX_PDF_BYTES) {
+      notify("That PDF is larger than 5 MB. Try a smaller export.", "warning");
+      return;
+    }
     setRows([]);
     setEditingIndex(null);
     setParsing(true);
     try {
-      const base64 = await resizeImage(file);
+      const base64 = pdf ? await readAsDataUrl(file) : await resizeImage(file);
       setImage(base64);
       const items = await parseReceipt(base64, tagOptions);
       if (items.length === 0) {
@@ -325,7 +347,7 @@ const ScanReceiptPage = () => {
             <input
               hidden
               type="file"
-              accept="image/*"
+              accept="image/*,application/pdf"
               onChange={handleImage}
             />
           </Button>

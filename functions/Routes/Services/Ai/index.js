@@ -101,7 +101,7 @@ const parseReceipt = async (image, tags = []) => {
   const { mimeType, data } = parseImageData(image);
 
   const prompt =
-    "This is a photo of a store purchase receipt. Extract only the " +
+    "This is a photo or PDF of a store purchase receipt. Extract only the " +
     "purchased product line items. For name, copy the product name exactly " +
     "as printed, in its original language, without the quantity, weight, " +
     "unit price or total from that line, and without adding vowel marks.\n\n" +

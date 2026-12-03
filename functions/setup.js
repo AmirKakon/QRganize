@@ -11,8 +11,9 @@ initializeApp();
 const app = express();
 const dev = express();
 
-// Apply the express.json middleware
-app.use(express.json());
+// Apply the express.json middleware. Receipts can be PDFs, which are much larger
+// than the resized photos, so the default 100kb limit is raised.
+app.use(express.json({ limit: "10mb" }));
 dev.use(express.json());
 
 // Apply the CORS middleware to both app and dev
