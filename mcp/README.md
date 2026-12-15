@@ -109,6 +109,31 @@ firebase deploy --only functions
 # then clients send:  Authorization: Bearer <long-random-secret>
 ```
 
+### OAuth (Gemini custom apps, claude.ai connectors)
+
+Hosts that can't send a fixed header connect over OAuth 2.1 instead. Give them
+this URL (served through Firebase Hosting, so discovery works from the domain
+root):
+
+```
+https://qrganize-f651b.web.app/api/mcp
+```
+
+The host finds everything on its own from the `401` challenge: protected
+resource metadata (`/.well-known/oauth-protected-resource`), authorization
+server metadata (`/.well-known/oauth-authorization-server`), dynamic client
+registration (`/oauth/register`), then `/oauth/authorize` and `/oauth/token`.
+PKCE S256 is required. On the consent page, paste the `mcp.key` value and press
+**Approve**. That key is the only credential; there are no user accounts.
+
+- Access tokens last 1 hour, refresh tokens 90 days.
+- Nothing is stored: client ids, codes and tokens are signed JWTs
+  (`functions/Routes/Controllers/McpOAuth`).
+- To revoke every OAuth grant without changing the key JARVIS uses, set a new
+  signing secret: `firebase functions:config:set mcp.oauth_secret="<random>"`
+  and redeploy. Hosts then have to reconnect.
+- The static `Authorization: Bearer <mcp.key>` keeps working on both URLs.
+
 Quick smoke test (`initialize` handshake):
 
 ```bash

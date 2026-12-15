@@ -3,6 +3,7 @@ const ItemService = require("../../Services/Items");
 const ContainerService = require("../../Services/Containers");
 const LotService = require("../../Services/Lots");
 const AreaService = require("../../Services/Areas");
+const { isAccessToken, authChallenge } = require("../McpOAuth");
 
 // A hosted Model Context Protocol (MCP) endpoint.
 //
@@ -908,10 +909,13 @@ const handleRpc = async (msg, ctx) => {
 // ---- HTTP endpoint ----------------------------------------------------------
 app.post("/api/mcp", async (req, res) => {
   // Optional shared-secret gate: set `mcp.key` in functions config to require
-  // `Authorization: Bearer <key>`. Left open if unset (matches the rest of the
-  // API today) — set it before exposing the endpoint to a remote LLM.
+  // `Authorization: Bearer <key>` (JARVIS) or an OAuth access token from
+  // ../McpOAuth (Gemini, claude.ai). Left open if unset (matches the rest of
+  // the API today) — set it before exposing the endpoint to a remote LLM.
   const cfg = functions.config().mcp || {};
-  if (cfg.key && req.headers["authorization"] !== `Bearer ${cfg.key}`) {
+  const authorization = req.headers["authorization"];
+  if (cfg.key && authorization !== `Bearer ${cfg.key}` && !isAccessToken(authorization)) {
+    res.set("WWW-Authenticate", authChallenge(req));
     return res.status(401).json({
       jsonrpc: "2.0",
       id: null,

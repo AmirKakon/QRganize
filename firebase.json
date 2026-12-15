@@ -33,6 +33,9 @@
       }
     ],
     "rewrites": [
+      { "source": "/.well-known/**", "function": "app" },
+      { "source": "/oauth/**", "function": "app" },
+      { "source": "/api/mcp", "function": "app" },
       {
         "source": "**",
         "destination": "/index.html"
