@@ -1,3 +1,4 @@
+// Deploy verification test: comment-only change to confirm the GitHub Actions functions deploy goes green after the iam.serviceAccounts.actAs IAM fix.
 const { app, dev, functions } = require("./setup");
 
 // app routes
